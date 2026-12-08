@@ -28,6 +28,11 @@ async function getDLsiteAjax(index) {
         if (res?.statusCode == 200 && !!res?.body?.[index]) { return res; }
 
         // retry for proxy
+        url = `https://dl-api.xn--4qs.club/home/product/info/ajax?product_id=${index}`;
+        res = await get({ url });
+        if (res?.statusCode == 200 && !!res?.body?.[index]) { return res; }
+
+        // retry for proxy
         url = `https://dl.xn--4qs.club/home/product/info/ajax?product_id=${index}`;
         res = await get({ url });
         if (res?.statusCode == 200 && !!res?.body?.[index]) { return res; }
@@ -77,7 +82,9 @@ async function getDLsitePage(index) {
     let urls = [];
     urls.push(`https://${host}/${siteID}/announce/=/product_id/${index}.html`);
     urls.push(`https://${host}/${siteID}/work/=/product_id/${index}.html`);
-    if (host != 'dl.xn--4qs.club') {
+    if (host != 'dl-api.xn--4qs.club' && host != 'dl.xn--4qs.club') {
+        urls.push(`https://dl-api.xn--4qs.club/${siteID}/announce/=/product_id/${index}.html`);
+        urls.push(`https://dl-api.xn--4qs.club/${siteID}/work/=/product_id/${index}.html`);
         urls.push(`https://dl.xn--4qs.club/${siteID}/announce/=/product_id/${index}.html`);
         urls.push(`https://dl.xn--4qs.club/${siteID}/work/=/product_id/${index}.html`);
     }
@@ -88,15 +95,85 @@ async function getDLsitePage(index) {
         if (res?.statusCode != 200 || !res?.body) { continue; }
 
         res.req = { path: new URL(url).pathname };
-        let result = await getDLsiteResult(res, index);
+        let result = await getDLsiteResultHtml(res, index);
         if (!result || result.table.length == 0) { continue; }
 
         return result;
     }
+
+    let result = await getDLsiteResultJson(siteID, index);
+    if (result) { return result; }
+
     return null;
 }
 
-async function getDLsiteResult(raw, index) {
+async function getDLsiteResultJson(siteID, index) {
+    const url = `https://www.dlsite.com/maniax/api/=/product.json?workno=${index}&locale=ja_JP`;
+    let res = await get({ url });
+    if (res?.statusCode != 200 || !res?.body?.[0]) { return null; }
+
+    const raw = res.body[0];
+
+    // result object
+    let result = { index };
+    result.url = `https://www.dlsite.com/${siteID}/work/=/product_id/${index}`;
+    result.price = raw.price;
+
+    // images
+    result.thumb = [];
+    originThumb = null;
+    for (let i = 0; i < raw.image_samples.length; i++) {
+        const ele = raw.image_samples[i];
+
+        let temp = ele.url;
+        if (!temp) { continue; }
+
+        if (!originThumb) { [, originThumb] = temp.match(/(RJ[\d]+\/RJ[\d]+_)/) || [, null]; }
+        else { temp = temp.replace(/(RJ[\d]+\/RJ[\d]+_)/, originThumb); }
+
+        result.thumb.push(`https:${temp}`);
+    }
+
+    // title
+    result.title = raw.work_name;
+
+    // maker
+    result.table = [];
+    if (raw.maker_name) { result.table.push(['サークル名', [`[${raw.maker_name}](https://www.dlsite.com/maniax/circle/profile/=/maker_id/${raw.maker_id}.html)`]]); }
+    if (raw.regist_date) { result.table.push(['販売日', [raw.regist_date.replace(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}).*$/g, "$1年$2月$3日 $4時")]]); }
+    if (raw.creaters?.created_by?.[0]?.name) { result.table.push(['作者', [`[${raw.creaters.created_by[0].name}](https://www.dlsite.com/maniax/fsr/=/keyword_creater/"${raw.creaters.created_by[0].name}")`]]); }
+    if (raw.creaters?.scenario_by?.[0]?.name) { result.table.push(['シナリオ', [raw.creaters.scenario_by[0].name]]); }
+    if (raw.creaters?.illust_by?.[0]?.name) { result.table.push(['イラスト', [raw.creaters.illust_by[0].name]]); }
+
+    if (raw.work_type_string) { result.table.push(['作品形式', [raw.work_type_string]]); }
+    if (raw.file_type_string) { result.table.push(['ファイル形式', [raw.file_type_string]]); }
+    if (raw.contents?.[0]?.file_size_unit) { result.table.push(['ファイル容量', [raw.contents[0].file_size_unit]]); }
+
+    if (raw.maker_id) { result.makerUrl = `https://www.dlsite.com/maniax/circle/profile/=/maker_id/${raw.maker_id}.html`; }
+
+    if (raw.genres?.[0]?.name) {
+        let body = [];
+        for (let { name } of raw.genres) {
+            body.push(name);
+        }
+        result.table.push(['ジャンル', body]);
+    }
+
+    if (result.table == []) { return null; }
+
+    // check price again from maker page
+    let makerPage = await getDLsiteMakerPage(result.makerUrl);
+    if (makerPage) {
+        result.price = makerPage.price || result.price;
+        result.strike = makerPage.strike || result.strike;
+        result.point = makerPage.point || result.point;
+        result.deals = makerPage.deals || result.deals;
+    }
+
+    return result;
+}
+
+async function getDLsiteResultHtml(raw, index) {
 
     // result object
     let result = { index };
@@ -118,6 +195,17 @@ async function getDLsiteResult(raw, index) {
         if (!temp || temp[0] == '{') { continue; }
         result.price = temp;
     }
+    elements = $(".c-purchaseBox__item");
+    for (let i = 0; i < elements.length; i++) {
+        const ele = elements.eq(i);
+
+        let infoKey = ele.find(".c-purchaseBox__key")?.text()?.trim() || null;
+        let infoValue = ele.find(".c-purchaseBox__value")?.text()?.trim() ||
+            ele.find(".c-purchaseBox__undetermined")?.text()?.trim() || null;
+
+        if (['発売予定日'].includes(infoKey)) { result.schedule = infoValue; }
+        else if (['予定価格'].includes(infoKey)) { result.price = infoValue; }
+    }
 
     // schedule
     elements = $('.c-purchaseBox__item:not(:has(span))');
@@ -126,7 +214,7 @@ async function getDLsiteResult(raw, index) {
 
         let temp = ele.text().trim();
         if (!temp || temp[0] == '{') { continue; }
-        result.schedule = temp;
+        result.schedule = result.schedule || temp;
     }
 
     // images
@@ -209,7 +297,7 @@ async function getDLsiteResult(raw, index) {
             });
         }
         else if (['予告開始日'].includes(infoKey)) {
-            body.push(infoValue.replace(/^.*?(\d{4})年(\d{1,2})月(\d{1,2})日(?!中旬)/g, "$1/$2/$3"));
+            body.push(infoValue.replace(/^.*?(\d{4})年(\d{1,2})月(\d{1,2})日(?!中旬)/g, "$1年$2月$3日"));
         }
         else { body.push(infoValue); }
 
@@ -239,7 +327,8 @@ function createDLsitePageMessage(result, imageIndex = 0, rich = true) {
     let field3 = 'null';
 
     if (result.schedule) {
-        field0.push(`発売予定日：\n-# ${result.schedule.replace(/^.*?(\d{4})年(\d{1,2})月(\d{1,2})日(?!中旬)/g, "$1/$2/$3")}`);
+        // field0.push(`発売予定日：\n-# ${result.schedule.replace(/^.*?(\d{4})年(\d{1,2})月(\d{1,2})日(?!中旬)/g, "$1年$2月$3日")}`);
+        field0.push(`発売予定日：\n-# ${result.schedule}`);
         field0.push(`予定価格：\n-# ${result.price}`);
     } else if (result.price) {
         field0.push(`価格：\n-# ${result.price}`);
@@ -256,7 +345,7 @@ function createDLsitePageMessage(result, imageIndex = 0, rich = true) {
     for (let [head, body] of result.table) {
         let des = `${head}：\n-# ${body.join(', ')}`;
         if (/\d{4}年\d{2}月\d{2}日/.test(des)) {
-            des = des.replace(/(\d{4})年(\d{2})月(\d{2})日(?!中旬)/g, "$1/$2/$3");
+            des = des.replace(/(\d{4})年(\d{2})月(\d{2})日(?!中旬)/g, "$1年$2月$3日");
         }
 
         if ([`予告開始日`, `販売日`, `ブランド名`, `サークル名`, `作者`].includes(head)) {
