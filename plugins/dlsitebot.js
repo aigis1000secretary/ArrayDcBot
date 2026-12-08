@@ -104,12 +104,13 @@ async function getDLsiteResult(raw, index) {
 
     // load html body
     let html = raw.body;
+    // require('fs').writeFileSync(`tmp.html`, html, 'utf8');
     let $ = cheerio.load(html);
     // DOM
     let elements;
 
     // price
-    elements = $('#right .work_buy_content .price');
+    elements = $('.c-purchaseBox__item .app-price');
     for (let i = 0; i < elements.length; i++) {
         const ele = elements.eq(i);
 
@@ -119,7 +120,7 @@ async function getDLsiteResult(raw, index) {
     }
 
     // schedule
-    elements = $('#right .work_buy_content .work_date_ana');
+    elements = $('.c-purchaseBox__item:not(:has(span))');
     for (let i = 0; i < elements.length; i++) {
         const ele = elements.eq(i);
 
@@ -130,12 +131,17 @@ async function getDLsiteResult(raw, index) {
 
     // images
     result.thumb = [];
-    elements = $(".product-slider-data div");
+    originThumb = null;
+    elements = $(".slider_body .keen-slider__slide img");
     for (let i = 0; i < elements.length; i++) {
         const ele = elements.eq(i);
 
-        let temp = ele.attr('data-src');
+        let temp = ele.attr('src');
         if (!temp) { continue; }
+
+        if (!originThumb) { [, originThumb] = temp.match(/(RJ[\d]+\/RJ[\d]+_)/) || [, null]; }
+        else { temp = temp.replace(/(RJ[\d]+\/RJ[\d]+_)/, originThumb); }
+
         result.thumb.push(`https:${temp}`);
     }
     if (result.thumb.length == 0) {
@@ -144,12 +150,12 @@ async function getDLsiteResult(raw, index) {
             const ele = elements.eq(i);
 
             let temp = ele.html();
-            if (!temp?.includes('var contents')) { continue; }
+            if (!temp?.includes('"image": [')) { continue; }
 
-            try { eval(temp.replace('var contents', 'temp')); } catch (error) { temp = null; }
-            if (!temp?.detail?.[0].image_main) { continue; }
+            try { eval(`temp = ${temp}`); } catch (error) { temp = null; }
+            if (!temp?.image?.[0]) { continue; }
 
-            [, temp] = temp.detail[0].image_main.match(/([RBV]J\d{6,})_img/) || [, null];
+            [, temp] = temp.image[0].match(/([RBV]J\d{6,})_img/) || [, null];
             if (!temp || temp == index) { continue; }
 
             temp = await getDLsitePage(temp);
@@ -165,43 +171,51 @@ async function getDLsiteResult(raw, index) {
     for (let i = 0; i < elements.length; i++) {
         const ele = elements.eq(i);
 
-        let temp = ele.html();
+        let temp = ele.text();
         if (!temp) { continue; }
         result.title = temp;
     }
 
     // maker
     result.table = [];
-    elements = $("#work_right_inner tr");
+    elements = $(".c-productInfo__item");
     for (let i = 0; i < elements.length; i++) {
         const ele = elements.eq(i);
 
-        let thText = ele.find("th")?.text()?.trim() || null; // 1. 取得 th 的文字
-        let body = [];
-        ele.find("td a").each((index, a) => {
-            let text = $(a).text().trim();
-            let href = $(a).attr("href");
-            if (['フォローする'].includes(text)) { return; }
-            else if (['サークル名', 'ブランド名', '作者', 'シリーズ名'].includes(thText)) { body.push(`[${text}](${href})`); }
-            else { body.push(text); }
-        });
-        let tdText = ele.find("td")?.text()?.trim() || null; // 2. 取得 td 的文字
-        if (body.length == 0) { body.push(tdText); }
+        let infoKey = ele.find(".c-productInfo__key")?.text()?.trim() || null;
+        let infoValue = ele.find(".c-productInfo__value")?.text()?.trim() || null;
+        let infoHref = ele.find(".c-productInfo__value a")?.attr("href") || null;
 
-        result.table.push([thText, body]);
+        // [ 'サークル名', 'ぼっちえっちLAB' ]
+        // [ '予告開始日', '2026年12月7日' ]
+        // [ '声優', '宮内りるる' ]
+        // [ '年齢指定', 'R18' ]
+        // [ '作品形式', 'ボイス・ASMR' ]
+        // [ 'ファイル形式', 'MP3' ]
+        // [ 'ジャンル', 'お尻/ヒップおっぱい女性視点連続絶頂オナニーオホ声放尿/おしっこ巨乳/爆乳' ]
+
+        let body = [];
+        if (['サークル名', 'ブランド名', '作者', 'シリーズ名'].includes(infoKey)) {
+            let href = infoHref.replace(/^\/+(dlsite\.com\/)?/, '');
+            href = (new URL(href, 'https://dlsite.com/').href);
+
+            result.makerUrl = href;
+            body.push(`[${infoValue}](${href})`);
+        }
+        else if (['ジャンル'].includes(infoKey)) {
+            ele.find(".c-productInfo__value a").each((index, a) => {
+                let tag = $(a).text().trim();
+                body.push(tag);
+            });
+        }
+        else if (['予告開始日'].includes(infoKey)) {
+            body.push(infoValue.replace(/^.*?(\d{4})年(\d{1,2})月(\d{1,2})日(?!中旬)/g, "$1/$2/$3"));
+        }
+        else { body.push(infoValue); }
+
+        result.table.push([infoKey, body]);
     }
     if (result.table == []) { return null; }
-
-    // maker url
-    elements = $("#work_maker a");
-    for (let i = 0; i < elements.length; i++) {
-        const ele = elements.eq(i);
-
-        let temp = ele.attr('href');
-        if (!temp) { continue; }
-        result.makerUrl = temp;
-        break;
-    }
 
     // check price again from maker page
     let makerPage = await getDLsiteMakerPage(result.makerUrl);
@@ -225,7 +239,7 @@ function createDLsitePageMessage(result, imageIndex = 0, rich = true) {
     let field3 = 'null';
 
     if (result.schedule) {
-        field0.push(`発売予定日：\n-# ${result.schedule.replace(/(\d{4})年(\d{2})月(\d{2})日(?!中旬)/g, "$1/$2/$3")}`);
+        field0.push(`発売予定日：\n-# ${result.schedule.replace(/^.*?(\d{4})年(\d{1,2})月(\d{1,2})日(?!中旬)/g, "$1/$2/$3")}`);
         field0.push(`予定価格：\n-# ${result.price}`);
     } else if (result.price) {
         field0.push(`価格：\n-# ${result.price}`);
@@ -278,45 +292,40 @@ function createDLsitePageMessage(result, imageIndex = 0, rich = true) {
         { name: 'ジャンル', value: field3, inline: false }
     ]) {
         try { embed0.addFields(field); }
-        catch (e) { console.log(`[Dls] addFields error`, (e.message || e)); }
+        catch (e) { if (field.name != '　') { console.log(`[Dls] addFields error`, result.index, (e.message || e)); } }
     }
 
     let embeds = [embed0];
-    for (let i = 1; i < 4; ++i) {
-        let ii = imageIndex + i;
-        if (ii >= result.thumb.length) { break; }
+    if (imageIndex != 0) {
+        for (let i = 1; i < 9; ++i) {
+            let ii = imageIndex + i;
+            if (ii >= result.thumb.length) { break; }
 
-        const embed = new EmbedBuilder().setImage(result.thumb[ii]);
+            const embed = new EmbedBuilder().setImage(result.thumb[ii]);
 
-        // embed0.data.type = 'rich';
-        // embed0.data.url = result.url;
-        embed.setColor('#010d85')
-        if (rich) { embed.setURL(result.url); }
+            // embed0.data.type = 'rich';
+            // embed0.data.url = result.url;
+            embed.setColor('#010d85')
+            if (rich) { embed.setURL(result.url); }
 
-        embeds.push(embed);
+            embeds.push(embed);
+        }
     }
 
     // image switch button
     // get last img tag
-    let disabled = (result.thumb.length <= 1);
+    let isLastImage = (imageIndex + (imageIndex == 0 ? 1 : 9) >= result.thumb.length);
+    const btnStylePrimary = (disabled = false) => new ButtonBuilder().setStyle(ButtonStyle.Primary).setDisabled(disabled);
+    const btnStyleSecondary = (disabled = false) => new ButtonBuilder().setStyle(ButtonStyle.Secondary).setDisabled(disabled);
+    const centerStyle = (result.schedule ? btnStylePrimary : btnStyleSecondary);
 
     let actionRow =
         new ActionRowBuilder()
-            .addComponents(new ButtonBuilder().setStyle(ButtonStyle.Primary).setDisabled(disabled)
-                .setCustomId("dlThumbMain").setLabel("|<")
-            )
-            .addComponents(new ButtonBuilder().setStyle(ButtonStyle.Primary).setDisabled(disabled)
-                .setCustomId("dlThumbPrve").setLabel("<<")
-            )
-            .addComponents(new ButtonBuilder().setStyle(result.schedule ? ButtonStyle.Secondary : ButtonStyle.Primary)
-                .setCustomId("dlThumbNumb").setLabel(`${imageIndex + 1}/${result.thumb.length}`)
-            )
-            .addComponents(new ButtonBuilder().setStyle(ButtonStyle.Primary).setDisabled(disabled)
-                .setCustomId("dlThumbNext").setLabel(">>")
-            )
-            .addComponents(new ButtonBuilder().setStyle(ButtonStyle.Primary).setDisabled(disabled)
-                .setCustomId("dlThumbLast").setLabel(">|")
-            );
+            .addComponents(btnStylePrimary(imageIndex == 0).setCustomId("dlThumbMain").setLabel("⏮️"))
+            .addComponents(btnStylePrimary(imageIndex == 0).setCustomId("dlThumbPrve").setLabel("⏪️"))
+            .addComponents(centerStyle().setCustomId("dlThumbNumb").setLabel(`${imageIndex + 1}/${result.thumb.length}`))
+            .addComponents(btnStylePrimary(isLastImage).setCustomId("dlThumbNext").setLabel("⏩️"))
+    // .addComponents(btnStylePrimary.setDisabled(disabled).setCustomId("dlThumbLast").setLabel(">|"));
 
     return { content: ' ', embeds, components: [actionRow] };
 }
@@ -437,13 +446,14 @@ module.exports = {
         let [, imageIndex, imageLength] = btn.label.match(/(\d+)\/(\d+)/);
         imageIndex -= 1; imageLength = Number(imageLength);
         switch (interaction.customId) {
-            case "dlThumbMain": { imageIndex -= 4; } break;
-            case "dlThumbPrve": { imageIndex -= 1; } break;
-            case "dlThumbNext": { imageIndex += 1; } break;
-            case "dlThumbLast": { imageIndex += 4; } break;
+            case "dlThumbMain": { imageIndex = 0; } break;
+            case "dlThumbPrve": { imageIndex -= (imageIndex == 1 ? 1 : 9); } break;
+            case "dlThumbNext": {
+                if (imageIndex == 0 && imageLength > 1) { imageIndex += 1; }
+                else if (imageIndex + 9 < imageLength) { imageIndex += 9; }
+            } break;
+            // case "dlThumbLast": { imageIndex += 4; } break;
         }
-        imageIndex = Math.min(Math.max(imageIndex, 0), imageLength - 1);
-
 
         const rich = !(message.reactions.cache.get(EMOJI_ENVELOPE_WITH_ARROW)?.count);
 
