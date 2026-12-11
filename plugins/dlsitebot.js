@@ -385,32 +385,30 @@ function createDLsitePageMessage(result, imageIndex = 0, rich = true) {
     }
 
     let embeds = [embed0];
-    if (imageIndex != 0) {
-        for (let i = 1; i < 9; ++i) {
-            let ii = imageIndex + i;
-            if (ii >= result.thumb.length) { break; }
+    for (let i = 1; i < 9; ++i) {
+        let ii = imageIndex + i;
+        if (ii >= result.thumb.length) { break; }
 
-            const embed = new EmbedBuilder().setImage(result.thumb[ii]);
+        const embed = new EmbedBuilder().setImage(result.thumb[ii]);
 
-            // embed0.data.type = 'rich';
-            // embed0.data.url = result.url;
-            embed.setColor('#010d85')
-            if (rich) { embed.setURL(result.url); }
+        // embed0.data.type = 'rich';
+        // embed0.data.url = result.url;
+        embed.setColor('#010d85')
+        if (rich) { embed.setURL(result.url); }
 
-            embeds.push(embed);
-        }
+        embeds.push(embed);
     }
 
     // image switch button
     // get last img tag
-    let isLastImage = (imageIndex + (imageIndex == 0 ? 1 : 9) >= result.thumb.length);
+    let isLastImage = (imageIndex + 9 >= result.thumb.length);
     const btnStylePrimary = (disabled = false) => new ButtonBuilder().setStyle(ButtonStyle.Primary).setDisabled(disabled);
     const btnStyleSecondary = (disabled = false) => new ButtonBuilder().setStyle(ButtonStyle.Secondary).setDisabled(disabled);
     const centerStyle = (result.schedule ? btnStylePrimary : btnStyleSecondary);
 
     let actionRow =
         new ActionRowBuilder()
-            .addComponents(btnStylePrimary(imageIndex == 0).setCustomId("dlThumbMain").setLabel("⏮️"))
+            // .addComponents(btnStylePrimary(imageIndex == 0).setCustomId("dlThumbMain").setLabel("⏮️"))
             .addComponents(btnStylePrimary(imageIndex == 0).setCustomId("dlThumbPrve").setLabel("⏪️"))
             .addComponents(centerStyle().setCustomId("dlThumbNumb").setLabel(`${imageIndex + 1}/${result.thumb.length}`))
             .addComponents(btnStylePrimary(isLastImage).setCustomId("dlThumbNext").setLabel("⏩️"))
@@ -535,12 +533,9 @@ module.exports = {
         let [, imageIndex, imageLength] = btn.label.match(/(\d+)\/(\d+)/);
         imageIndex -= 1; imageLength = Number(imageLength);
         switch (interaction.customId) {
-            case "dlThumbMain": { imageIndex = 0; } break;
-            case "dlThumbPrve": { imageIndex -= (imageIndex == 1 ? 1 : 9); } break;
-            case "dlThumbNext": {
-                if (imageIndex == 0 && imageLength > 1) { imageIndex += 1; }
-                else if (imageIndex + 9 < imageLength) { imageIndex += 9; }
-            } break;
+            // case "dlThumbMain": { imageIndex = 0; } break;
+            case "dlThumbPrve": { imageIndex = Math.max(0, imageIndex - 9); } break;
+            case "dlThumbNext": { if (imageIndex + 9 < imageLength) { imageIndex += 9; } } break;
             // case "dlThumbLast": { imageIndex += 4; } break;
         }
 
